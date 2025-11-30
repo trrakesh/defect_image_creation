@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Defect Generator</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0; padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 1200px; margin: 0 auto;
+            background: white; border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            overflow: hidden;
+        }
+        .header {
+            background: linear-gradient(135deg, #2c3e50, #34495e);
+            color: white; padding: 20px;
+            text-align: center;
+        }
+        .header h1 { margin: 0; font-size: 28px; font-weight: 300; }
+        .content { padding: 30px; }
+        .controls {
+            display: flex; gap: 15px; align-items: center;
+            margin-bottom: 20px; flex-wrap: wrap;
+        }
+        .file-input {
+            position: relative; overflow: hidden;
+            background: #3498db; color: white;
+            padding: 12px 20px; border-radius: 6px;
+            cursor: pointer; transition: all 0.3s;
+        }
+        .file-input:hover { background: #2980b9; }
+        .file-input input { position: absolute; left: -9999px; }
+        #promptInput {
+            flex: 1; min-width: 300px;
+            padding: 12px 16px; border: 2px solid #ddd;
+            border-radius: 6px; font-size: 14px;
+        }
+        button {
+            padding: 12px 24px; border: none;
+            border-radius: 6px; cursor: pointer;
+            font-weight: 500; transition: all 0.3s;
+        }
+        .btn-secondary { background: #95a5a6; color: white; }
+        .btn-secondary:hover { background: #7f8c8d; }
+        .btn-primary { background: #e74c3c; color: white; }
+        .btn-primary:hover { background: #c0392b; }
+        .workspace {
+            display: grid; grid-template-columns: 1fr 300px;
+            gap: 20px; margin-top: 20px;
+        }
+        .canvas-area {
+            border: 2px solid #ecf0f1;
+            border-radius: 8px; overflow: hidden;
+        }
+        #canvas { cursor: move; display: block; max-width: 100%; }
+        .info-panel {
+            background: #f8f9fa; padding: 20px;
+            border-radius: 8px; border: 1px solid #e9ecef;
+        }
+        .info-item {
+            margin-bottom: 15px; padding: 10px;
+            background: white; border-radius: 6px;
+            border-left: 4px solid #3498db;
+        }
+        .info-label { font-weight: 600; color: #2c3e50; font-size: 12px; }
+        .info-value { font-size: 16px; color: #34495e; margin-top: 4px; }
+        #preview { margin-top: 20px; text-align: center; }
+        #preview img { border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        @media (max-width: 768px) {
+            .workspace { grid-template-columns: 1fr; }
+            .controls { flex-direction: column; align-items: stretch; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>AI Defect Generator</h1>
+        </div>
+        
+        <div class="content">
+            <div class="controls">
+                <label class="file-input">
+                    <input type="file" id="imageInput" accept="image/*">
+                    📁 Upload Image
+                </label>
+                <input type="text" id="promptInput" placeholder="Enter defect prompt (e.g., create a metallic mesh)">
+                <button class="btn-secondary" onclick="clearMask()">Clear Mask</button>
+                <button class="btn-primary" onclick="generateDefect()">🚀 Generate Defect</button>
+            </div>
+            
+            <div class="workspace">
+                <div class="canvas-area">
+                    <canvas id="canvas"></canvas>
+                </div>
+                
+                <div class="info-panel">
+                    <div class="info-item">
+                        <div class="info-label">IMAGE SIZE</div>
+                        <div class="info-value" id="imageSize">No image loaded</div>
+                    </div>
+                    <div class="info-item">
+                        <div class="info-label">MASK SIZE</div>
+                        <div class="info-value" id="maskSize">512 × 512 px</div>
+                    </div>
+                    <div class="info-item">
+                        <div class="info-label">MASK POSITION</div>
+                        <div class="info-value" id="maskPosition">x: 50, y: 50</div>
+                    </div>
+                </div>
+            </div>
+            
+            <div id="preview"></div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        let isDragging = false;
+        let maskX = 50, maskY = 50;
+        let dragStartX, dragStartY;
+        let originalImage = null;
+
+        document.getElementById('imageInput').addEventListener('change', loadImage);
+        canvas.addEventListener('mousedown', startDrag);
+        canvas.addEventListener('mousemove', dragMask);
+        canvas.addEventListener('mouseup', stopDrag);
+
+        function loadImage(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = function() {
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    originalImage = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                    
+                    // Update image size display
+                    document.getElementById('imageSize').textContent = `${img.width} × ${img.height} px`;
+                    
+                    // Update mask size
+                    document.getElementById('maskSize').textContent = `512 × 512 px`;
+                    
+                    drawMask();
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function startDrag(e) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const x = (e.clientX - rect.left) * scaleX;
+            const y = (e.clientY - rect.top) * scaleY;
+            
+            // Check if click is inside mask area
+            if (x >= maskX && x <= maskX + 512 && y >= maskY && y <= maskY + 512) {
+                isDragging = true;
+                dragStartX = x - maskX;
+                dragStartY = y - maskY;
+            }
+        }
+
+        function dragMask(e) {
+            if (!isDragging) return;
+            
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const x = (e.clientX - rect.left) * scaleX;
+            const y = (e.clientY - rect.top) * scaleY;
+            
+            maskX = Math.max(0, Math.min(canvas.width - 512, x - dragStartX));
+            maskY = Math.max(0, Math.min(canvas.height - 512, y - dragStartY));
+            
+            requestAnimationFrame(drawMask);
+        }
+
+        function stopDrag() {
+            isDragging = false;
+        }
+
+        function drawMask() {
+            if (!originalImage) return;
+            
+            ctx.putImageData(originalImage, 0, 0);
+            
+            // Draw 512x512 mask square
+            ctx.strokeStyle = 'rgba(231, 76, 60, 0.9)';
+            ctx.fillStyle = 'rgba(231, 76, 60, 0.15)';
+            ctx.lineWidth = 3;
+            ctx.fillRect(maskX, maskY, 512, 512);
+            ctx.strokeRect(maskX, maskY, 512, 512);
+            
+            // Update mask position display
+            document.getElementById('maskPosition').textContent = `x: ${Math.round(maskX)}, y: ${Math.round(maskY)}`;
+        }
+
+        function clearMask() {
+            if (originalImage) {
+                ctx.putImageData(originalImage, 0, 0);
+            }
+        }
+
+        async function generateDefect() {
+            if (!originalImage) {
+                alert('Please load an image first');
+                return;
+            }
+
+            const prompt = document.getElementById('promptInput').value || 'create realistic defects';
+            const imageData = canvas.toDataURL('image/jpeg');
+            
+            // Create mask coordinates with 512x512 size
+            const maskData = {
+                x: maskX,
+                y: maskY,
+                width: 512,
+                height: 512
+            };
+            
+            try {
+                const response = await fetch('api/generate-defect', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        image: imageData,
+                        mask: maskData,
+                        prompt: prompt
+                    })
+                });
+
+                const result = await response.json();
+                
+                if (result.success) {
+                    const img = document.createElement('img');
+                    img.src = result.defectImage;
+                    img.style.maxWidth = '100%';
+                    img.style.height = 'auto';
+                    document.getElementById('preview').innerHTML = '<h3 style="color: #2c3e50; margin-bottom: 20px;">✨ Generated Result</h3>';
+                    document.getElementById('preview').appendChild(img);
+                } else {
+                    alert('❌ Error: ' + result.error);
+                }
+            } catch (error) {
+                alert('Error generating defect: ' + error.message);
+            }
+        }
+    </script>
+</body>
+</html>
